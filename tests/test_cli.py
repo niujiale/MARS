@@ -193,3 +193,51 @@ def test_legacy_scripts_still_expose_an_entry_point(script):
     )
     assert result.returncode == 0, result.stderr
     assert __version__ in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("command", ["train", "predict"])
+def test_feature_set_options_in_command_help(command):
+    """Both public model-stage CLIs expose the same feature options."""
+    result = subprocess.run(
+        [sys.executable, "-m", "mars.cli", command, "--help"],
+        capture_output=True, text=True, timeout=180, cwd=REPO_ROOT,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "--feature-set" in result.stdout
+    assert "--context-size" in result.stdout
+    assert "qv-cov-coskew" in result.stdout
+    if command == "train":
+        assert "--test-chrom" in result.stdout
+
+
+def test_feature_set_arguments_parse_in_train_and_predict():
+    """Check the actual parsers, without launching training/prediction."""
+    from mars.model.train import build_parser as train_parser
+    from mars.model.predict import build_parser as predict_parser
+
+    train = train_parser().parse_args([
+        "-i", "features", "-o", "models", "--feature-set", "cov-coskew",
+        "--context-size", "15", "--test-chrom", "A1",
+    ])
+    assert (train.feature_set, train.context_size, train.test_chrom) == (
+        "cov-coskew", 15, "A1"
+    )
+
+    pred = predict_parser().parse_args([
+        "-i", "data", "-model", "model.json",
+        "--feature-set", "qv-stats", "--context-size", "5",
+    ])
+    assert (pred.feature_set, pred.context_size) == ("qv-stats", 5)
+
+
+def test_metadata_json_not_recognized_as_pretrained_model(tmp_path):
+    """Sidecar metadata must not appear as a separate selectable model."""
+    from mars.model.predict import get_pretrained_models
+
+    model_dir = tmp_path / "m6a"
+    model_dir.mkdir()
+    (model_dir / "demo_model.json").write_text("{}", encoding="utf-8")
+    (model_dir / "demo_model.json.meta.json").write_text("{}", encoding="utf-8")
+    models = get_pretrained_models("m6a", str(tmp_path))
+    assert set(models) == {"demo"}
+    assert models["demo"] == str(model_dir / "demo_model.json")

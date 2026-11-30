@@ -5,4 +5,4 @@ exposes it through `--version`, so a release tag, the installed distribution
 metadata and `mars version` can never drift apart.
 """
 
-__version__ = "4.0.0"
+__version__ = "4.1.0"

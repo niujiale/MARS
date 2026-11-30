@@ -17,6 +17,7 @@ Author: MARS Team
 import os
 import sys
 import glob
+import json
 import random
 import re
 import logging
@@ -31,6 +32,7 @@ from scipy.stats import pearsonr
 from tqdm.auto import tqdm
 
 from .._version import __version__
+from .feature_sets import FEATURE_SET_NAMES, select_features, selected_feature_count
 
 MERGE_LABEL_PATTERN = re.compile(r'merge_(\d+)_percent')
 
@@ -245,7 +247,11 @@ def _label_for_npz(filepath: str) -> float:
     return 0.0
 
 
-def read_and_combine_data(patterns: List[str]) -> Tuple[np.ndarray, np.ndarray]:
+def read_and_combine_data(
+    patterns: List[str],
+    feature_set: str = "full",
+    context_size: int = 10,
+) -> Tuple[np.ndarray, np.ndarray]:
     """
     Read NPZ feature files matching the given glob patterns and stack them
     into a single (features, labels) pair.
@@ -281,10 +287,14 @@ def read_and_combine_data(patterns: List[str]) -> Tuple[np.ndarray, np.ndarray]:
             )
             if X.shape[0] == 0:
                 continue
+            X = select_features(X, feature_set, context_size)
             X_blocks.append(X)
             y_blocks.append(
                 np.full(X.shape[0], _label_for_npz(filepath), dtype=np.float32)
             )
+        except (ValueError, KeyError) as e:
+            # Do not silently discard incompatible NPZ files or feature layouts.
+            raise ValueError(f"Invalid feature file {filepath}: {e}") from e
         except Exception as e:
             tqdm.write(f"[WARN] Error reading {filepath}: {e}")
 
@@ -519,7 +529,19 @@ def run(args: argparse.Namespace) -> None:
         raise ValueError(f"No valid chromosomes found in {root_dir}")
 
     # Split into train/test
-    train_chroms, test_chroms = split_chromosomes(chrom_names, is_merge_pattern, seed=seed)
+    if args.test_chrom is not None:
+        if args.test_chrom not in chrom_names:
+            raise ValueError(
+                f"Test reference {args.test_chrom!r} not found; available: {chrom_names}"
+            )
+        test_chroms = [args.test_chrom]
+        train_chroms = [c for c in chrom_names if c != args.test_chrom]
+    else:
+        train_chroms, test_chroms = split_chromosomes(
+            chrom_names, is_merge_pattern, seed=seed
+        )
+    if not train_chroms:
+        raise ValueError("No training references remain after train/test split")
 
     logger.info(f"Training chromosomes: {len(train_chroms)}")
     logger.info(f"Testing chromosomes: {test_chroms}")
@@ -535,15 +557,33 @@ def run(args: argparse.Namespace) -> None:
 
     # Load data
     logger.info("Loading training data...")
-    X_train, y_train = read_and_combine_data(train_patterns)
+    X_train, y_train = read_and_combine_data(
+        train_patterns, args.feature_set, args.context_size
+    )
     logger.info(f"Training set: {X_train.shape[0]} samples, {X_train.shape[1]} features")
 
     logger.info("Loading testing data...")
-    X_test, y_test = read_and_combine_data(test_patterns)
+    X_test, y_test = read_and_combine_data(
+        test_patterns, args.feature_set, args.context_size
+    )
     logger.info(f"Testing set: {X_test.shape[0]} samples")
 
     # Train model
     model = train_model(X_train, y_train, output_paths['model_path'], seed=seed)
+
+    # Feature metadata travels with the model so prediction can select the
+    # identical columns, even when a non-default context window is used.
+    metadata = {
+        "context_size": args.context_size,
+        "feature_set": args.feature_set,
+        "n_features": selected_feature_count(args.feature_set, args.context_size),
+        "test_reference": test_chroms[0],
+        "random_seed": seed,
+    }
+    metadata_path = output_paths['model_path'] + '.meta.json'
+    with open(metadata_path, 'w') as f:
+        json.dump(metadata, f, indent=2)
+    logger.info("Model metadata saved to: %s", metadata_path)
 
     # Predict
     logger.info("Making predictions...")
@@ -600,6 +640,18 @@ Examples:
         type=str,
         required=True,
         help='Directory for output files (models, predictions, plots)'
+    )
+    parser.add_argument(
+        '--feature-set', choices=FEATURE_SET_NAMES, default='full',
+        help='Feature columns to train on (default: full)'
+    )
+    parser.add_argument(
+        '--context-size', type=int, default=10,
+        help='Context size used when the complete NPZ features were generated (default: 10)'
+    )
+    parser.add_argument(
+        '--test-chrom', type=str, default=None,
+        help='Explicit reference/transcript held out for testing (default: existing split)'
     )
     parser.add_argument(
         '--seed',

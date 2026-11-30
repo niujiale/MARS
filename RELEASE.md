@@ -16,7 +16,7 @@ MARS follows [Semantic Versioning](https://semver.org/): `MAJOR.MINOR.PATCH`.
 The version lives in exactly one place:
 
 ```
-mars/_version.py  ->  __version__ = "4.0.0"
+mars/_version.py  ->  __version__ = "4.1.0"
 ```
 
 `pyproject.toml` reads it via `[tool.setuptools.dynamic]`, `nfl_py` imports it,
@@ -25,12 +25,9 @@ if it disagrees with the git tag. There is no second copy to forget.
 
 ## Cutting a release
 
-1. Update `mars/_version.py` to the new version.
-2. Move the `## [Unreleased]` items in `CHANGELOG.md` under a new
-   `## [X.Y.Z] - YYYY-MM-DD` heading and update the link definitions at the
-   bottom of the file.
-3. Update `version:` and `date-released:` in `CITATION.cff`.
-4. Verify the tree builds and passes its tests in a clean environment:
+1. Update `mars/_version.py` to the new version (for v4.0.0: `4.1.0`).
+2. Update `version:` and `date-released:` in `CITATION.cff`, and verify the README installation and citation examples use the same version.
+3. Verify the tree builds and passes its tests in a clean environment:
 
    ```bash
    bash install.sh                       # or: pip install -e '.[train,dev]'
@@ -41,24 +38,24 @@ if it disagrees with the git tag. There is no second copy to forget.
    twine check dist/*
    ```
 
-5. Commit, tag and push. The tag must be `v` + the version in
+4. Commit, tag and push. The tag must be `v` + the version in
    `mars/_version.py`:
 
    ```bash
-   git commit -am "Release v4.0.0"
-   git tag -a v4.0.0 -m "MARS 4.0.0"
+   git commit -am "Release v4.1.0"
+   git tag -a v4.1.0 -m "MARS 4.1.0"
    git push origin main --follow-tags
    ```
 
-6. Pushing the tag triggers `.github/workflows/release.yml`, which rebuilds
+5. Pushing the tag triggers `.github/workflows/release.yml`, which rebuilds
    the distributions, checks the tag against `mars/_version.py`, and creates
    the GitHub Release with the sdist and wheel attached.
 
-7. Confirm the release page lists the artifacts, then verify the published
+6. Confirm the release page lists the artifacts, then verify the published
    archive installs standalone:
 
    ```bash
-   pip install "https://github.com/niujiale/MARS/archive/refs/tags/v4.0.0.tar.gz"
+   pip install "https://github.com/niujiale/MARS/archive/refs/tags/v4.1.0.tar.gz"
    mars --version
    ```
 

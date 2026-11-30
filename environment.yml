@@ -1,11 +1,11 @@
-# Conda environment for MARS 4.0.0
+# Conda environment for MARS 4.1.0
 #
 # Created by `bash install.sh`, which then runs `pip install -e .[train]` so the
 # `mars`, `mars-predict`, `xgb_model_pred`, ... commands land on PATH.
 #
 # Lower bounds only: pinning exact builds here breaks on the many CUDA/glibc
 # combinations MARS is run on. For a byte-reproducible environment, export a
-# lock file after installing:  conda env export -n MARS > mars-4.0.0.lock.yml
+# lock file after installing:  conda env export -n MARS > mars-4.1.0.lock.yml
 name: MARS
 channels:
   - conda-forge

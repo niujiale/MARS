@@ -177,3 +177,123 @@ def test_prediction_rows_align_with_feature_positions(batch_size, label):
     _require_binaries()
     _run_pipeline(batch_size=batch_size)
     _verify_alignment()
+
+
+@pytest.mark.parametrize(
+    "feature_set,context_size",
+    [("full", 5), ("qv-stats", 5), ("qv-cov-coskew", 5), ("cov-coskew", 5),
+     ("qv-cov-coskew", 10)],
+)
+def test_selected_prediction_rows_keep_original_locus_metadata(
+    tmp_path, feature_set, context_size
+):
+    """Filtering feature columns must not disturb row-to-position alignment."""
+    from mars.model.feature_sets import (
+        expected_full_features, get_feature_slice, selected_feature_count
+    )
+    from mars.model.predict import process_file
+
+    width = expected_full_features(context_size)
+    X = np.zeros((3, width), dtype=np.float32)
+    X[0, :] = np.arange(width, dtype=np.float32) % 11
+    X[1, :] = np.arange(width, dtype=np.float32) % 7
+    X[2, :] = np.arange(width, dtype=np.float32) % 5
+    sparse = csr_matrix(X)
+
+    folder = tmp_path / "merge_20_percent_vs_80_percent" / "feature" / "chrA" / "forward" / "Xdata"
+    folder.mkdir(parents=True)
+    file = folder / "X_1.npz"
+    np.savez(
+        file, data=sparse.data, indices=sparse.indices, indptr=sparse.indptr,
+        shape=sparse.shape, chromosome="chrA", strand="+",
+        loci=np.array([12, 45, 80]), depth=np.array([8, 9, 10]),
+    )
+
+    actual = process_file(str(file), feature_set=feature_set, context_size=context_size)
+    assert actual is not None
+    X_selected, chromosomes, loci, strands, depths, labels = actual
+    assert X_selected.shape == (3, selected_feature_count(feature_set, context_size))
+    np.testing.assert_array_equal(
+        X_selected.toarray(), X[:, get_feature_slice(feature_set, context_size)]
+    )
+    assert list(chromosomes) == ["chrA"] * 3
+    assert list(loci) == [12, 45, 80]
+    assert list(strands) == ["+"] * 3
+    assert list(depths) == [8, 9, 10]
+    np.testing.assert_allclose(labels, 0.2)
+
+
+def test_prediction_uses_model_sidecar_for_compact_columns(tmp_path, monkeypatch):
+    """Round-trip custom model + metadata through prediction CLI and check rows."""
+    import json
+    from mars.model import predict
+    from mars.model.feature_sets import expected_full_features, get_feature_slice
+
+    context_size = 5
+    feature_set = "cov-coskew"  # non-prefix columns; checks correct offset
+    total = expected_full_features(context_size)
+    selected = get_feature_slice(feature_set, context_size)
+    rng = np.random.default_rng(7)
+    X = rng.random((4, total), dtype=np.float32)
+    X[:, selected] += np.arange(4, dtype=np.float32)[:, None]
+    Y = np.array([0.05, 0.3, 0.7, 0.95], dtype=np.float32)
+
+    model = xgb.XGBRegressor(
+        objective="reg:squarederror", n_estimators=4,
+        max_depth=2, n_jobs=1, random_state=42,
+    )
+    model.fit(X[:, selected], Y)
+    model_file = tmp_path / "compact_model.json"
+    model.save_model(str(model_file))
+    metadata = {
+        "context_size": context_size, "feature_set": feature_set,
+        "n_features": selected.stop - selected.start,
+    }
+    (tmp_path / "compact_model.json.meta.json").write_text(
+        json.dumps(metadata), encoding="utf-8"
+    )
+
+    data_root = tmp_path / "sample"
+    folder = data_root / "feature" / "chrA" / "forward" / "Xdata"
+    folder.mkdir(parents=True)
+    sparse = csr_matrix(X)
+    np.savez(
+        folder / "X_1.npz", data=sparse.data, indices=sparse.indices,
+        indptr=sparse.indptr, shape=sparse.shape,
+        chromosome="chrA", strand="+",
+        loci=np.array([101, 102, 103, 104]), depth=np.array([10, 20, 30, 40]),
+    )
+
+    # Sequential pool makes this a focused deterministic test, not a process test.
+    class LocalPool:
+        def __init__(self, workers):
+            self.workers = workers
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def imap_unordered(self, fn, files):
+            return map(fn, files)
+
+    monkeypatch.setattr(predict, "Pool", LocalPool)
+    output = tmp_path / "predictions.tsv"
+    predict.main([
+        "-i", str(data_root), "-model", str(model_file),
+        "--num_workers", "1", "-o", str(output)
+    ])
+    df = pd.read_csv(output, sep="\t")
+    assert list(df.columns) == ["trans", "pos", "strand", "depth", "y_pred", "y_test"]
+    assert list(df["trans"]) == ["chrA"] * 4
+    assert list(df["pos"]) == [101, 102, 103, 104]
+    assert list(df["depth"]) == [10, 20, 30, 40]
+    assert list(df["strand"]) == ["+"] * 4
+    expected = np.clip(model.predict(X[:, selected]), 0, 1)
+    np.testing.assert_allclose(df["y_pred"].to_numpy(), expected, atol=1e-6)
+    np.testing.assert_array_equal(df["y_test"].to_numpy(), np.zeros(4))
+
+    # An explicit feature-set conflict must fail before any prediction starts.
+    with pytest.raises(ValueError, match="conflicts with model metadata"):
+        predict.main([
+            "-i", str(data_root), "-model", str(model_file),
+            "--feature-set", "full", "--num_workers", "1", "-o", str(output)
+        ])

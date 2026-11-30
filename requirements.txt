@@ -1,5 +1,5 @@
 # ==============================================================================
-# MARS 4.0.0 Python Dependencies
+# MARS 4.1.0 Python Dependencies
 # ==============================================================================
 # This file lists runtime dependencies for a plain pip environment. It does NOT
 # install the `mars` / `mars-predict` / `xgb_model_pred` commands — for that,

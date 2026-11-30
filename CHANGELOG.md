@@ -10,7 +10,42 @@ source archives and Python distributions; see [RELEASE.md](RELEASE.md) for the
 process and the [Releases page](https://github.com/niujiale/MARS/releases) for
 downloads.
 
-## [Unreleased]
+
+## [4.1.0] - 2026-11-17
+
+Backward-compatible model-stage feature selection. This release does **not**
+change `mars run` feature extraction, the full NPZ layout, or the default
+training/prediction feature set.
+
+### Added
+
+- `mars train` and `mars predict` accept `--feature-set` (`full`, `qv-stats`,
+  `qv-cov-coskew`, `cov-coskew`) and `--context-size`. Column boundaries are
+  calculated from the context window rather than hard-coded to 12,411 features.
+- `mars train --test-chrom` optionally holds out a named reference for testing;
+  omitting it keeps the existing split behaviour.
+- New models save a `<model>.meta.json` sidecar with feature set, context size,
+  selected feature count, held-out reference and random seed. Prediction loads
+  this metadata and checks for conflicting explicit options.
+- Shared feature-selection logic (`mars/model/feature_sets.py`) and regression
+  tests for feature layouts, CLI options and prediction alignment.
+
+### Changed
+
+- Training and prediction select sparse feature columns **before** converting
+  them to dense arrays, reducing model-stage memory use for smaller feature sets.
+- Prediction checks selected feature count against the loaded XGBoost model;
+  pretrained-model discovery ignores `.meta.json` sidecars.
+- README documents the feature sets and context-size requirements.
+
+### Compatibility
+
+- Default commands continue to use the complete feature representation.
+- Existing full-feature pretrained models and the original NPZ files remain
+  compatible. New reduced models still require input NPZs containing the
+  **complete** representation for the matching extraction context size.
+- These changes affect model training/inference, **not** upstream feature
+  extraction time or memory.
 
 ## [4.0.0] - 2026-10-08
 
@@ -204,5 +239,5 @@ feature-extraction fixes needed for pretrained models to behave correctly.
 Development-only versions distributed by `git clone`. See the git history for
 details.
 
-[Unreleased]: https://github.com/niujiale/MARS/compare/v4.0.0...HEAD
 [4.0.0]: https://github.com/niujiale/MARS/releases/tag/v4.0.0
+[4.1.0]: https://github.com/niujiale/MARS/releases/tag/v4.1.0

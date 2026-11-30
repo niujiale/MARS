@@ -7,8 +7,8 @@ abstract: >-
   data. It extracts joint quality-value and substitution-rate features around
   candidate sites and scores them with gradient-boosted trees.
 type: software
-version: 4.0.0
-date-released: "2026-10-08"
+version: 4.1.0
+date-released: "2026-11-17"
 license: MIT
 repository-code: "https://github.com/niujiale/MARS"
 url: "https://github.com/niujiale/MARS"

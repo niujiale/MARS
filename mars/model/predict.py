@@ -22,6 +22,8 @@ import sys
 import glob
 import time
 import gc
+import json
+from functools import partial
 import logging
 import argparse
 from typing import List, Tuple, Optional, Dict
@@ -33,6 +35,7 @@ from scipy.sparse import csr_matrix, vstack
 from tqdm.auto import tqdm
 
 from .._version import __version__
+from .feature_sets import FEATURE_SET_NAMES, select_features, selected_feature_count
 from ..paths import (
     PRETRAINED_ENV_VAR,
     describe_pretrained_lookup,
@@ -76,7 +79,7 @@ def get_pretrained_models(mod_type: str, pretrained_dir: Optional[str] = None) -
     # Search for .json files recursively
     for root_dir, _dirs, files in os.walk(mod_dir):
         for f in files:
-            if f.endswith('.json'):
+            if f.endswith('.json') and not f.endswith('.meta.json'):
                 model_name = f.replace('_final_model.json', '').replace('_model.json', '')
                 models[model_name] = os.path.join(root_dir, f)
 
@@ -192,6 +195,14 @@ tarball. Override with --pretrained-dir or ${PRETRAINED_ENV_VAR}.
              '(default: modification_pred)'
     )
     parser.add_argument(
+        '--feature-set', choices=FEATURE_SET_NAMES, default=None,
+        help='Feature columns used by the model (auto-detected from model metadata if available)'
+    )
+    parser.add_argument(
+        '--context-size', type=int, default=None,
+        help='Context size used during feature extraction (auto-detected from metadata)'
+    )
+    parser.add_argument(
         '--num_workers',
         type=int,
         default=None,
@@ -297,6 +308,8 @@ def load_model(model_path: str) -> xgb.XGBRegressor:
 
 def process_file(
     filepath: str,
+    feature_set: str = 'full',
+    context_size: int = 10,
 ) -> Optional[Tuple[csr_matrix, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
     """
     Load a single NPZ feature file.
@@ -337,6 +350,7 @@ def process_file(
         if n_rows == 0:
             logger.debug(f"Skipping empty NPZ: {filepath}")
             return None
+        X = select_features(X, feature_set, context_size)
 
         # NPZ stores chromosome/strand as 0-d ndarray of Python strings and
         # loci/depth as 1-d arrays aligned with the CSR rows.
@@ -354,8 +368,9 @@ def process_file(
         return X, transcripts, loci_arr, strand_col, depth_arr, y_test
 
     except Exception as e:
-        logger.warning(f"Error processing {filepath}: {e}")
-        return None
+        # Preserve the original exception so the CLI fails instead of silently
+        # ignoring feature-width mismatches and producing incomplete results.
+        raise RuntimeError(f"Error processing {filepath}: {e}") from e
 
 
 def write_results(
@@ -416,6 +431,38 @@ def main(argv: Optional[List[str]] = None, prog: str = PROG) -> None:
     # Load model
     model = load_model(model_path)
 
+    # Match feature selection to training metadata when available; legacy models
+    # remain backward compatible (full features, context_size=10 by default).
+    metadata_path = model_path + '.meta.json'
+    metadata = {}
+    if os.path.isfile(metadata_path):
+        with open(metadata_path) as f:
+            metadata = json.load(f)
+
+    if metadata:
+        saved_set = metadata['feature_set']
+        saved_context = int(metadata['context_size'])
+        if args.feature_set is not None and args.feature_set != saved_set:
+            raise ValueError(f"--feature-set={args.feature_set} conflicts with model metadata ({saved_set})")
+        if args.context_size is not None and args.context_size != saved_context:
+            raise ValueError(f"--context-size={args.context_size} conflicts with model metadata ({saved_context})")
+        feature_set = saved_set
+        context_size = saved_context
+    else:
+        feature_set = args.feature_set or 'full'
+        context_size = args.context_size if args.context_size is not None else 10
+
+    expected = selected_feature_count(feature_set, context_size)
+    if model.n_features_in_ != expected:
+        raise ValueError(
+            f"Model expects {model.n_features_in_} columns, but "
+            f"{feature_set} / context_size={context_size} selects {expected}."
+        )
+    if metadata and 'n_features' in metadata and int(metadata['n_features']) != expected:
+        raise ValueError("Model metadata n_features does not match its feature set/context size")
+    logger.info("Feature set: %s; context size: %d; selected dimensions: %d",
+                feature_set, context_size, expected)
+
     # Create output directory
     os.makedirs(os.path.dirname(output_predictions_path), exist_ok=True)
 
@@ -424,10 +471,11 @@ def main(argv: Optional[List[str]] = None, prog: str = PROG) -> None:
 
     # Process files in parallel
     logger.info("Loading NPZ feature files...")
+    worker = partial(process_file, feature_set=feature_set, context_size=context_size)
     with Pool(num_workers) as pool:
         loaded = list(
             tqdm(
-                pool.imap_unordered(process_file, file_list),
+                pool.imap_unordered(worker, file_list),
                 total=len(file_list),
                 desc="Combining NPZ",
                 unit="file",
