@@ -11,7 +11,7 @@ process and the [Releases page](https://github.com/niujiale/MARS/releases) for
 downloads.
 
 
-## [4.1.0] - 2026-11-17
+## [4.1.0] - 2026-11-30
 
 Backward-compatible model-stage feature selection. This release does **not**
 change `mars run` feature extraction, the full NPZ layout, or the default
