@@ -8,12 +8,12 @@ m6A, m5C, m1A, Ψ, ac4C, f5C and hm5C.
 [![Release](https://img.shields.io/github/v/release/niujiale/MARS?sort=semver)](https://github.com/niujiale/MARS/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Current release: **4.0.0** ([CHANGELOG](CHANGELOG.md), [Releases](https://github.com/niujiale/MARS/releases))
+Current release: **4.1.0** ([CHANGELOG](CHANGELOG.md), [Releases](https://github.com/niujiale/MARS/releases))
 
 ## Installation
 
 ```bash
-VERSION=4.0.0
+VERSION=4.1.0
 curl -L -o mars-${VERSION}.tar.gz \
     https://github.com/niujiale/MARS/archive/refs/tags/v${VERSION}.tar.gz
 tar xzf mars-${VERSION}.tar.gz && cd MARS-${VERSION}
@@ -194,7 +194,7 @@ Please cite the version you used ([CITATION.cff](CITATION.cff); GitHub's
 
 ```
 MARS Team. MARS: RNA modification detection from Nanopore direct-RNA
-sequencing data. Version 4.0.0, 2026. https://github.com/niujiale/MARS
+sequencing data. Version 4.1.0, 2026. https://github.com/niujiale/MARS
 ```
 
 ## License and feedback
